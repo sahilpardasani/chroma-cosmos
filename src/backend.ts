@@ -18,7 +18,7 @@ export class RoomConnection{
  async refresh(){
   const {data,error}=await supabase!.from('chroma_members').select('user_id,galaxy').eq('room_id',this.room.id);if(this.disposed)return;if(error){this.onStatus('Connection interrupted');return}
   const ids=new Set<string>();for(const row of data||[]){const id=row.user_id as string;ids.add(id);const gs=sanitizeMember(row.galaxy,id);if(gs.length&&(!this.members.has(id)||(id!==this.uid&&Date.now()-(this.remoteAt.get(id)||0)>6000))){this.members.set(id,gs);if(id===this.uid)this.latest=gs;}
-   if(!this.channels.has(id)){const channel=supabase!.channel(`chroma:${this.room.id}:${id}`,{config:{private:true,broadcast:{self:false}}}).on('broadcast',{event:'galaxy'},({payload})=>{const values=sanitizeMember(payload,id);if(values.length){this.remoteAt.set(id,Date.now());this.members.set(id,values);this.emit()}}).on('broadcast',{event:'impact'},()=>{if(this.room.host_id===this.uid&&!this.room.merge_started_at&&Date.now()-this.lastImpact>14000){this.lastImpact=Date.now();void this.merge(false).catch(()=>this.onStatus('Collision could not sync'))}}).subscribe(s=>{if(s==='CHANNEL_ERROR'||s==='TIMED_OUT')this.onStatus('Live sync interrupted');});this.channels.set(id,channel)}
+   if(!this.channels.has(id)){const channel=supabase!.channel(`chroma:${this.room.id}:${id}`,{config:{private:true,broadcast:{self:false}}}).on('broadcast',{event:'galaxy'},({payload})=>{const values=sanitizeMember(payload,id);if(values.length){this.remoteAt.set(id,Date.now());this.members.set(id,values);this.emit()}}).on('broadcast',{event:'resume'},()=>{if(this.room.host_id===this.uid&&this.room.merge_started_at&&Date.now()-Date.parse(this.room.merge_started_at)>=14000)void this.merge(true).catch(()=>this.onStatus('Could not start the next round'))}).on('broadcast',{event:'impact'},()=>{if(this.room.host_id===this.uid&&!this.room.merge_started_at&&Date.now()-this.lastImpact>14000){this.lastImpact=Date.now();void this.merge(false).catch(()=>this.onStatus('Collision could not sync'))}}).subscribe(s=>{if(s==='CHANNEL_ERROR'||s==='TIMED_OUT')this.onStatus('Live sync interrupted');});this.channels.set(id,channel)}
   }
   for(const [id,c]of this.channels)if(!ids.has(id)){void supabase!.removeChannel(c);this.channels.delete(id);this.members.delete(id)}this.emit();
   const {data:room}=await supabase!.from('chroma_rooms').select('*').eq('id',this.room.id).single();if(room&&!this.disposed){this.room=room;this.onRoom(room)}
@@ -29,6 +29,16 @@ export class RoomConnection{
  // Serialize writes so an earlier slow update cannot overwrite a newer design.
  persistQueue:Promise<void>=Promise.resolve();
  persist(objects:Galaxy[]){const payload=memberPayload(objects,this.uid);this.persistQueue=this.persistQueue.catch(()=>{}).then(async()=>{if(this.disposed)return;const {error}=await supabase!.from('chroma_members').update({galaxy:payload,updated_at:new Date().toISOString()}).eq('room_id',this.room.id).eq('user_id',this.uid);if(error&&!this.disposed)this.onStatus('Unable to sync changes')});return this.persistQueue}
+ async resume(){
+  if(!this.room.merge_started_at)return;
+  if(Date.now()-Date.parse(this.room.merge_started_at)<14000)throw new Error('Wait for the collision to finish.');
+  if(this.room.host_id===this.uid){await this.merge(true);return}
+  const result=await this.channels.get(this.uid)?.send({type:'broadcast',event:'resume',payload:{}});
+  if(result!=='ok')throw new Error('Could not start the next round. Keep the host’s room open and try again.');
+  const deadline=Date.now()+8000;
+  while(!this.disposed&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,250));if(!this.room.merge_started_at)return}
+  throw new Error('The host is not responding. Ask them to keep this room open, then try Add again.');
+ }
  async impact(){if(this.room.host_id===this.uid)return this.merge(false);const result=await this.channels.get(this.uid)?.send({type:'broadcast',event:'impact',payload:{}});if(result!=='ok')throw new Error('Collision could not sync. Keep the host’s room open and try again.')}
  async merge(reset=false){const {data,error}=await supabase!.rpc('chroma_merge',{p_room:this.room.id,p_reset:reset});if(error)throw error;this.room=data;this.onRoom(data)}
  async close(){this.disposed=true;if(this.timer)clearInterval(this.timer);if(this.sendTimer)clearTimeout(this.sendTimer);for(const c of this.channels.values())void supabase!.removeChannel(c);if(this.roomChannel)void supabase!.removeChannel(this.roomChannel);await supabase!.rpc('chroma_leave_room',{p_room:this.room.id})}
