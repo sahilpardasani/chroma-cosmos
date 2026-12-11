@@ -94,7 +94,7 @@ export default function Universe(props:Props){
   const powerLabel=document.createElement('div');powerLabel.className='launch-power';powerLabel.hidden=true;el.appendChild(powerLabel);
   let pull:{id:string,startX:number,startY:number,originX:number,originY:number,dx:number,dy:number}|null=null;
   let glide:{id:string,vx:number,vy:number,x:number,y:number,age:number,rotation:number}|null=null;let animation=0,last=performance.now(),time=0,frames=0,frameTotal=0;
-  function frame(now:number){animation=requestAnimationFrame(frame);const delta=Math.min((now-last)/1000,.05);last=now;const p=current.current;if(!p.paused)time+=delta*(p.reduced?.2:1);
+  function frame(now:number){animation=requestAnimationFrame(frame);const delta=Math.max(0,Math.min((now-last)/1000,.05));last=now;const p=current.current;if(!p.paused)time+=delta*(p.reduced?.2:1);
    if(glide&&!p.paused&&p.mergeAt===null){const flight=glide,g=p.galaxies.find(g=>g.id===flight.id);if(g){const nx=flight.x+flight.vx*delta,ny=flight.y+flight.vy*delta;flight.age+=delta;flight.rotation+=delta*(3+Math.hypot(flight.vx,flight.vy)*7)*(g.spin<0?-1:1);
     const hit=flight.age>.08&&p.galaxies.some(other=>other.id!==g.id&&crossesTarget(flight.x,flight.y,nx,ny,other.x,other.y,.045*(g.size+other.size)));
     flight.x=nx;flight.y=ny;p.onChange({...g,x:Math.max(-.45,Math.min(.45,nx)),y:Math.max(-.4,Math.min(.4,ny))});
