@@ -2,6 +2,7 @@ import {useEffect,useRef} from 'react';
 import * as THREE from 'three';
 import {Galaxy,palettes} from './model';
 import {launchVelocity,crossesTarget} from './slingshot';
+import {blastVertex,blastFragment} from './blastShader';
 import {fieldVertex,fieldFragment} from './cosmicShaders';
 
 type Props={galaxies:Galaxy[];selected:string;onChange:(g:Galaxy)=>void;onSelect:(id:string)=>void;onImpact:(x:number,y:number)=>void;editableId?:string;mergeAt:number|null;paused:boolean;reduced:boolean;onReady:(canvas:HTMLCanvasElement)=>void;onError:(message:string)=>void};
@@ -69,6 +70,9 @@ export default function Universe(props:Props){
   renderer.setClearColor('#040408');renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));el.appendChild(renderer.domElement);renderer.domElement.setAttribute('aria-label','Interactive galaxy canvas');
   current.current.onReady(renderer.domElement);
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(48,1,.1,100);camera.position.z=13;
+  const blastScene=new THREE.Scene(),blastCamera=new THREE.Camera();
+  const blastMaterial=new THREE.ShaderMaterial({vertexShader:blastVertex,fragmentShader:blastFragment,transparent:true,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending,uniforms:{uProgress:{value:0},uAspect:{value:1},uReduced:{value:0},uA:{value:new THREE.Color()},uB:{value:new THREE.Color()},uC:{value:new THREE.Color()}}});
+  const blast=new THREE.Mesh(new THREE.PlaneGeometry(2,2),blastMaterial);blast.frustumCulled=false;blastScene.add(blast);
   const groups=new Map<string,{points:any,halo:any,field:any,center:any}>();
   const textureCanvas=document.createElement('canvas');textureCanvas.width=128;textureCanvas.height=128;
   const ctx=textureCanvas.getContext('2d')!;const grad=ctx.createRadialGradient(64,64,0,64,64,64);grad.addColorStop(0,'rgba(255,255,255,1)');grad.addColorStop(.05,'rgba(255,255,255,.85)');grad.addColorStop(.17,'rgba(255,255,255,.18)');grad.addColorStop(.45,'rgba(255,255,255,.035)');grad.addColorStop(1,'rgba(255,255,255,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,128,128);const glow=new THREE.CanvasTexture(textureCanvas);
@@ -111,6 +115,7 @@ export default function Universe(props:Props){
    ring.position.set(origin.x,origin.y,.2);flash.position.set(origin.x,origin.y,1);
    const burst=phase>.27&&phase<.8?(phase-.27)/.53:0;ring.scale.setScalar(1+burst*12);ring.material.opacity=p.reduced?.08:Math.sin(burst*Math.PI)*.75;ring.material.color.set(palettes[Math.floor(time*2)%palettes.length].colors[1]);
    const impact=Math.max(0,1-Math.abs(phase-.31)/.07);flash.material.opacity=impact*(p.reduced?.12:.85);flash.scale.setScalar(3+impact*13);flash.material.color.set(palettes[p.galaxies[Math.floor(time)%p.galaxies.length]?.palette||0].colors[1]);stars.rotation.z=time*.0015;renderer.render(scene,camera);
+   if(phase>.285&&phase<.72){const bu=blastMaterial.uniforms;bu.uProgress.value=(phase-.285)/.435;bu.uAspect.value=width/Math.max(1,height);bu.uReduced.value=p.reduced?1:0;['uA','uB','uC'].forEach((key,i)=>{const g=p.galaxies[i%p.galaxies.length];bu[key].value.set(palettes[g?.palette??0].colors[1])});renderer.autoClear=false;renderer.render(blastScene,blastCamera);renderer.autoClear=true;}
    frameTotal+=delta;frames++;if(frames===180){if(frameTotal/frames>.027&&renderer.getPixelRatio()>1){renderer.setPixelRatio(1);resize();groups.forEach(x=>x.points.material.uniforms.uPixel.value=1)}frames=0;frameTotal=0}
   }animation=requestAnimationFrame(frame);
   function down(e:PointerEvent){
@@ -133,7 +138,7 @@ export default function Universe(props:Props){
   function wheel(e:WheelEvent){e.preventDefault();const p=current.current,g=p.galaxies.find(g=>g.id===p.selected);if(g&&p.mergeAt===null)p.onChange({...g,size:Math.max(.5,Math.min(1.7,g.size-e.deltaY*.001))})}
   const canvas=renderer.domElement;canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);canvas.addEventListener('wheel',wheel,{passive:false});
   function contextLost(e:Event){e.preventDefault();current.current.onError('Graphics paused. Reload to restore your universe.')}canvas.addEventListener('webglcontextlost',contextLost);
-  return()=>{cancelAnimationFrame(animation);observer.disconnect();canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('webglcontextlost',contextLost);groups.forEach(x=>{x.points.geometry.dispose();x.points.material.dispose();x.halo.material.dispose();x.field.geometry.dispose();x.field.material.dispose()});starGeometry.dispose();stars.material.dispose();ring.geometry.dispose();ring.material.dispose();flash.material.dispose();glow.dispose();aim.geometry.dispose();aim.material.dispose();powerLabel.remove();renderer.dispose();canvas.remove()};
+  return()=>{cancelAnimationFrame(animation);observer.disconnect();canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('webglcontextlost',contextLost);groups.forEach(x=>{x.points.geometry.dispose();x.points.material.dispose();x.halo.material.dispose();x.field.geometry.dispose();x.field.material.dispose()});starGeometry.dispose();stars.material.dispose();ring.geometry.dispose();ring.material.dispose();flash.material.dispose();blast.geometry.dispose();blastMaterial.dispose();glow.dispose();aim.geometry.dispose();aim.material.dispose();powerLabel.remove();renderer.dispose();canvas.remove()};
  },[]);
  return <div className="universe" ref={host}/>;
 }
